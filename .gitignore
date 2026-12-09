@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Virtual environment
+.venv/
+venv/
+env/
+
+# IDE
+.idea/
+.vscode/
+
+# Local database and runtime data
+data/*
+!data/.gitkeep
+
+# Sensitive captures and local samples
+samples/*.pcap
+samples/*.pcapng
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
