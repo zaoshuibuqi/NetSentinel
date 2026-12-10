@@ -131,6 +131,44 @@ def runs():
     )
 
 
+@ui.post("/runs/<run_id>/delete")
+def delete_run(run_id):
+    repository = _analysis_repository()
+
+    # 1. 查询任务是否存在
+    run = repository.runs.get_run(run_id)
+
+    if run is None:
+        flash("分析任务不存在，可能已经被删除。", "warning")
+        return redirect(url_for("ui.runs"))
+
+    # 2. 不允许删除正在执行的任务
+    if run.status == "running":
+        flash("正在执行的分析任务不能删除。", "warning")
+        return redirect(url_for("ui.runs"))
+
+    # 3. 执行删除
+    try:
+        deleted = repository.runs.delete_run(run_id)
+    except RepositoryError:
+        current_app.logger.exception(
+            "Failed to delete analysis run: %s", run_id
+        )
+        flash("删除失败，请检查服务器日志。", "danger")
+        return redirect(url_for("ui.runs"))
+
+    # 4. 根据结果反馈
+    if deleted:
+        flash(
+            f"分析任务 {run.source_filename} 已删除。",
+            "success",
+        )
+    else:
+        flash("分析任务不存在或已经被删除。", "warning")
+
+    return redirect(url_for("ui.runs"))
+
+
 @ui.get("/runs/<run_id>")
 def run_detail(run_id: str):
     repository = _analysis_repository()
