@@ -16,7 +16,7 @@
     <div class="table-wrap">
         <table class="data-table">
             <thead>
-                <tr><th>任务 ID</th><th>文件</th><th>状态</th><th>开始时间</th><th>数据包</th><th>字节数</th><th>网络流</th><th>告警</th></tr>
+            <tr><th>任务 ID</th><th>文件</th><th>状态</th><th>开始时间</th><th>数据包</th><th>字节数</th><th>网络流</th><th>告警</th><th>操作</th></tr>
             </thead>
             <tbody>
             {% for item in items %}
@@ -30,6 +30,18 @@
                     <td>{{ run.total_bytes|format_bytes }}</td>
                     <td>{{ run.total_flows|format_number }}</td>
                     <td><a class="text-link" href="{{ url_for('ui.alerts', run_id=run.run_id) }}">{{ item.alert_count }}</a></td>
+                    <td>
+                        <form method="post"
+                              action="{{ url_for('ui.delete_run', run_id=run.run_id) }}"
+                              onsubmit="return confirm('确定删除分析任务 {{ run.source_filename }} 吗？此操作不可恢复！');">
+                            <input type="hidden"
+                                   name="csrf_token"
+                                   value="{{ csrf_token }}">
+                            <button type="submit" class="button button-danger">
+                                删除
+                            </button>
+                        </form>
+                    </td>
                 </tr>
             {% endfor %}
             </tbody>
