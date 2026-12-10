@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}网络流分析 · {{ run_id }}{% endblock %}
+{% block eyebrow %}流量调查{% endblock %}
+{% block page_title %}双向网络流记录{% endblock %}
+{% block topbar_actions %}<a class="button" href="{{ url_for('ui.run_detail', run_id=run_id) }}">返回任务详情</a>{% endblock %}
+
+{% block content %}
+<section class="panel filter-panel">
+    <form method="get" class="filter-form">
+        <label><span>IP 地址</span><input name="ip" value="{{ filters.ip or '' }}" placeholder="192.0.2.1"></label>
+        <label><span>协议</span><select name="protocol"><option value="">全部</option>{% for item in ['tcp','udp','icmp'] %}<option value="{{ item }}" {{ 'selected' if filters.protocol and filters.protocol|lower == item else '' }}>{{ item|protocol_label }}</option>{% endfor %}</select></label>
+        <label><span>起始时间（微秒）</span><input name="start_us" type="number" value="{{ filters.start_us if filters.start_us is not none else '' }}"></label>
+        <label><span>结束时间（微秒）</span><input name="end_us" type="number" value="{{ filters.end_us if filters.end_us is not none else '' }}"></label>
+        <button class="button button-primary" type="submit">筛选</button>
+        <a class="button" href="{{ url_for('ui.flows', run_id=run_id) }}">重置</a>
+    </form>
+    <p class="filter-result">当前筛选条件匹配 {{ total|format_number }} 条网络流记录。</p>
+</section>
+
+<section class="panel">
+    {% if flows %}
+    <div class="table-wrap">
+        <table class="data-table dense-table">
+            <thead><tr><th>流 ID</th><th>协议</th><th>端点 A</th><th>端点 B</th><th>数据包</th><th>字节数</th><th>持续时间</th><th>发起端</th><th>结束原因</th></tr></thead>
+            <tbody>
+            {% for flow in flows %}
+            <tr>
+                <td><code>{{ flow.flow_id }}</code></td>
+                <td><span class="protocol-label">{{ flow.protocol|protocol_label }}</span></td>
+                <td class="mono">{{ flow.endpoint_a }}</td>
+                <td class="mono">{{ flow.endpoint_b }}</td>
+                <td>{{ flow.packet_count|format_number }} <small class="muted">({{ flow.a_to_b_packets }} / {{ flow.b_to_a_packets }})</small></td>
+                <td>{{ flow.byte_count|format_bytes }}</td>
+                <td>{{ flow.duration_us|format_duration_us }}</td>
+                <td class="mono">{{ flow.initiator_endpoint or '未知' }}</td>
+                <td>{{ flow.end_reason|end_reason_label }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state"><h2>没有匹配的网络流</h2><p>请调整 IP、协议或时间范围筛选条件。</p></div>
+    {% endif %}
+</section>
+
+{% if total_pages > 1 %}
+<nav class="pagination">
+    {% if page > 1 %}<a href="{{ url_for('ui.flows', run_id=run_id, page=page-1, ip=filters.ip, protocol=filters.protocol, start_us=filters.start_us, end_us=filters.end_us) }}">上一页</a>{% endif %}
+    <span>第 {{ page }} / {{ total_pages }} 页</span>
+    {% if page < total_pages %}<a href="{{ url_for('ui.flows', run_id=run_id, page=page+1, ip=filters.ip, protocol=filters.protocol, start_us=filters.start_us, end_us=filters.end_us) }}">下一页</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

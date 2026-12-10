@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}NetSentinel{% endblock %} · NetSentinel</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <aside class="sidebar">
+        <a class="brand" href="{{ url_for('ui.dashboard') }}">
+            <span class="brand-mark">NS</span>
+            <span>
+                <strong>NetSentinel</strong>
+                <small>网络安全流量分析</small>
+            </span>
+        </a>
+        <nav class="primary-nav" aria-label="Primary navigation">
+            <a href="{{ url_for('ui.dashboard') }}" class="{{ 'active' if active_page == 'dashboard' else '' }}">
+                <span class="nav-code">总</span>
+                <span>态势总览</span>
+            </a>
+            <a href="{{ url_for('ui.upload') }}" class="{{ 'active' if active_page == 'upload' else '' }}">
+                <span class="nav-code">导</span>
+                <span>流量导入</span>
+            </a>
+            <a href="{{ url_for('ui.runs') }}" class="{{ 'active' if active_page == 'runs' else '' }}">
+                <span class="nav-code">任</span>
+                <span>分析任务</span>
+            </a>
+            <a href="{{ url_for('ui.alerts') }}" class="{{ 'active' if active_page == 'alerts' else '' }}">
+                <span class="nav-code">警</span>
+                <span>安全告警</span>
+            </a>
+        </nav>
+        <div class="sidebar-footer">
+            <span class="system-dot"></span>
+            <span>本地数据库已连接</span>
+            <small>版本 {{ project_version }}</small>
+        </div>
+    </aside>
+
+    <div class="app-shell">
+        <header class="topbar">
+            <div>
+                <p class="eyebrow">{% block eyebrow %}安全工作台{% endblock %}</p>
+                <h1>{% block page_title %}态势总览{% endblock %}</h1>
+            </div>
+            <div class="topbar-actions">
+                {% block topbar_actions %}
+                <a class="button button-primary" href="{{ url_for('ui.upload') }}">导入流量</a>
+                {% endblock %}
+            </div>
+        </header>
+
+        <main class="content">
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    <div class="flash-stack" role="status">
+                        {% for category, message in messages %}
+                            <div class="flash flash-{{ category }}">{{ message }}</div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+            {% endwith %}
+            {% block content %}{% endblock %}
+        </main>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/charts.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+</body>
+</html>

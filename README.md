@@ -12,7 +12,6 @@ V0.1 Foundation
 - Scapy
 - Flask
 - SQLite
-- ECharts
 - pytest
 
 ## Main Features
@@ -43,15 +42,43 @@ Start application:
 
     python app.py
 
-Open:
+Open the dashboard:
+
+    http://127.0.0.1:5000/
+
+Health endpoint:
 
     http://127.0.0.1:5000/api/health
 
+The default database is `data/netsentinel.db`. Set
+`NETSENTINEL_SECRET_KEY` before deployment if the local development key is not
+appropriate for your environment.
+
+## Web Workflow
+
+1. Open **Analyze PCAP**.
+2. Select a classic Ethernet PCAP up to 64 MiB and 100,000 records.
+3. Optionally adjust Top-N and trend bucket width.
+4. NetSentinel validates the capture, parses packets, aggregates flows,
+   calculates statistics, runs R001–R003, and saves the completed result.
+5. Review the run overview, protocol and DNS statistics, Top IPs, Top flows,
+   alerts, and structured evidence.
+
+Uploaded captures are written to `data/uploads` under a generated filename and
+removed after analysis. User-provided filenames never determine the stored path.
+Alert status changes use POST requests protected by a session CSRF token.
+
+Main pages:
+
+- `/` — operational overview and traffic trend
+- `/upload` — PCAP intake and analysis parameters
+- `/runs` — analysis history
+- `/runs/<run_id>` — capture, data-quality, protocol, DNS, and Top-N details
+- `/runs/<run_id>/flows` — filterable bidirectional flow table
+- `/alerts` — cross-run alert investigation
+- `/alerts/<alert_id>` — structured evidence and alert status actions
+
 ## Analyze a PCAP from the CLI
-
-The default database is:
-
-    data/netsentinel.db
 
 Analyze a local classic PCAP file:
 
@@ -105,3 +132,27 @@ Use a different database path by placing `--db` before the command:
 ## Test
 
     python -m pytest -q
+
+System acceptance and performance reports:
+
+    docs/testing_report.md
+    docs/performance_benchmark.md
+
+Regenerate the synthetic performance benchmark:
+
+    python -m tools.benchmark
+
+## Project Structure
+
+    app.py                 Flask development entry point
+    web/                   Flask factory, routes, shared AnalysisService
+    templates/             Server-rendered dashboard pages
+    static/                Local CSS and JavaScript
+    core/                  Models, parser, flows, statistics, alerts
+    detection/             R001–R003 sliding-window detection engine
+    ingestion/             Classic PCAP reader and validation
+    storage/               SQLite schema and repositories
+    cli/                   argparse analysis and query commands
+    tools/                 Repeatable synthetic samples and benchmarks
+    docs/                  Requirements, design, testing, and benchmark records
+    tests/                 Unit, repository, CLI, Web, and end-to-end tests

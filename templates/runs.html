@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}分析任务{% endblock %}
+{% block eyebrow %}分析历史{% endblock %}
+{% block page_title %}分析任务与已保存结果{% endblock %}
+
+{% block content %}
+<section class="panel">
+    <div class="panel-heading">
+        <div>
+            <p class="eyebrow">共 {{ total|format_number }} 条分析任务记录</p>
+            <h2>全部分析任务</h2>
+        </div>
+        <a class="button button-primary" href="{{ url_for('ui.upload') }}">新建分析</a>
+    </div>
+    {% if items %}
+    <div class="table-wrap">
+        <table class="data-table">
+            <thead>
+                <tr><th>任务 ID</th><th>文件</th><th>状态</th><th>开始时间</th><th>数据包</th><th>字节数</th><th>网络流</th><th>告警</th></tr>
+            </thead>
+            <tbody>
+            {% for item in items %}
+                {% set run = item.run %}
+                <tr>
+                    <td><a class="mono-link" href="{{ url_for('ui.run_detail', run_id=run.run_id) }}">{{ run.run_id }}</a></td>
+                    <td>{{ run.source_filename }}</td>
+                    <td><span class="status status-{{ run.status }}">{{ run.status|run_status_label }}</span></td>
+                    <td class="muted">{{ run.started_at|format_iso_timestamp }}</td>
+                    <td>{{ run.total_packets|format_number }}</td>
+                    <td>{{ run.total_bytes|format_bytes }}</td>
+                    <td>{{ run.total_flows|format_number }}</td>
+                    <td><a class="text-link" href="{{ url_for('ui.alerts', run_id=run.run_id) }}">{{ item.alert_count }}</a></td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state">
+        <h2>暂无分析任务</h2>
+        <p>导入一份 PCAP 文件以创建首个分析结果。</p>
+        <a class="button button-primary" href="{{ url_for('ui.upload') }}">导入流量文件</a>
+    </div>
+    {% endif %}
+</section>
+
+{% if total_pages > 1 %}
+<nav class="pagination" aria-label="分析任务分页">
+    {% if page > 1 %}<a href="{{ url_for('ui.runs', page=page-1) }}">上一页</a>{% endif %}
+    <span>第 {{ page }} / {{ total_pages }} 页</span>
+    {% if page < total_pages %}<a href="{{ url_for('ui.runs', page=page+1) }}">下一页</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

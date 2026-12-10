@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}告警详情 {{ alert.alert_id }}{% endblock %}
+{% block eyebrow %}安全告警调查{% endblock %}
+{% block page_title %}{{ alert_title(alert) }}{% endblock %}
+{% block topbar_actions %}
+<a class="button" href="{{ url_for('ui.alerts', run_id=alert.run_id) }}">返回安全告警</a>
+{% endblock %}
+
+{% block content %}
+<section class="alert-hero severity-border-{{ alert.severity }}">
+    <div class="alert-hero-main">
+        <div class="alert-meta-line">
+            <span class="severity severity-{{ alert.severity }}">{{ alert.severity|severity_label }}</span>
+            <span class="status status-alert-{{ alert.status }}">{{ alert.status|alert_status_label }}</span>
+            <code>{{ alert.rule_id }} · {{ alert.rule_id|rule_name }}</code>
+        </div>
+        <h2>{{ alert.rule_id|rule_name }}</h2>
+        <p>{{ alert_description(alert) }}</p>
+    </div>
+    <div class="alert-actions">
+        {% if alert.status == 'open' %}
+        <form method="post" action="{{ url_for('ui.alert_status', alert_id=alert.alert_id, status='acknowledged') }}" data-confirm="确认已收到并开始处理该告警？">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="button" type="submit">确认告警</button>
+        </form>
+        {% endif %}
+        {% if alert.status != 'resolved' %}
+        <form method="post" action="{{ url_for('ui.alert_status', alert_id=alert.alert_id, status='resolved') }}" data-confirm="确认该告警已完成调查和处置？">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="button button-primary" type="submit">结束处理</button>
+        </form>
+        {% endif %}
+    </div>
+</section>
+
+<div class="detail-grid alert-detail-grid">
+    <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">检测范围</p><h2>观测实体</h2></div></div>
+        <dl class="stat-list">
+            <div><dt>源 IP</dt><dd class="mono">{{ alert.source_ip or '多个 / 不适用' }}</dd></div>
+            <div><dt>目的 IP</dt><dd class="mono">{{ alert.destination_ip or '多个 / 不适用' }}</dd></div>
+            <div><dt>协议</dt><dd>{{ alert.protocol|protocol_label if alert.protocol else '混合 / 不适用' }}</dd></div>
+            <div><dt>首次观测时间</dt><dd>{{ alert.first_seen_us|format_timestamp_us }}</dd></div>
+            <div><dt>末次观测时间</dt><dd>{{ alert.last_seen_us|format_timestamp_us }}</dd></div>
+            <div><dt>实际观测值 / 触发阈值</dt><dd>{{ alert.observed_count|format_number }} / {{ alert.threshold|format_number }}</dd></div>
+        </dl>
+        <p class="subtle">创建于 {{ alert.created_at|format_iso_timestamp }} · 更新于 {{ alert.updated_at|format_iso_timestamp }}</p>
+        <p><a class="text-link" href="{{ url_for('ui.run_detail', run_id=alert.run_id) }}">查看关联分析任务 {{ alert.run_id }}</a></p>
+    </section>
+
+    <section class="panel evidence-panel">
+        <div class="panel-heading"><div><p class="eyebrow">代表性追踪数据</p><h2>结构化检测证据</h2></div></div>
+        <div class="evidence-summary">
+            <div><span>实际命中数量</span><strong>{{ alert.evidence.matched_count|format_number }}</strong></div>
+            <div><span>已保存数据包证据</span><strong>{{ alert.evidence.saved_packet_count|format_number }}</strong></div>
+            <div><span>证据状态</span><strong>{{ '已截断展示' if alert.evidence.truncated else '完整' }}</strong></div>
+        </div>
+        <div class="evidence-groups">
+            <div><h3>数据包序号</h3><div class="chip-list">{% for value in alert.evidence.packet_indices %}<span class="chip mono">{{ value }}</span>{% else %}<span class="muted">无</span>{% endfor %}</div></div>
+            <div><h3>流 ID</h3><div class="chip-list">{% for value in alert.evidence.flow_ids %}<span class="chip mono">{{ value }}</span>{% else %}<span class="muted">没有可靠的网络流关联</span>{% endfor %}</div></div>
+            <div><h3>目的端口</h3><div class="chip-list">{% for value in alert.evidence.destination_ports %}<span class="chip mono">{{ value }}</span>{% else %}<span class="muted">不适用</span>{% endfor %}</div></div>
+            <div><h3>涉及的 IP 地址</h3><div class="chip-list">{% for value in alert.evidence.source_ips %}<span class="chip">{{ value }}</span>{% endfor %}{% for value in alert.evidence.destination_ips %}<span class="chip">{{ value }}</span>{% endfor %}</div></div>
+        </div>
+    </section>
+
+    <section class="panel detail-table-panel alert-flow-panel">
+        <div class="panel-heading"><div><p class="eyebrow">可靠关联</p><h2>关联网络流</h2></div></div>
+        {% if related_flows %}
+        <div class="table-wrap"><table class="data-table compact-table">
+            <thead><tr><th>流 ID</th><th>协议</th><th>端点</th><th>数据包</th><th>字节数</th></tr></thead>
+            <tbody>{% for flow in related_flows %}<tr><td><code>{{ flow.flow_id }}</code></td><td>{{ flow.protocol|protocol_label }}</td><td class="mono">{{ flow.endpoint_a }} ↔ {{ flow.endpoint_b }}</td><td>{{ flow.packet_count }}</td><td>{{ flow.byte_count|format_bytes }}</td></tr>{% endfor %}</tbody>
+        </table></div>
+        {% else %}
+        <p class="empty-inline">没有能够无歧义关联的网络流记录。</p>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}

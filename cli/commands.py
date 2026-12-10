@@ -3,19 +3,13 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict
 import json
 from pathlib import Path
 import sys
-from uuid import uuid4
 
-from core.alerts import AlertManager
-from core.aggregation import aggregate_traffic
-from core.parser import parse_capture
-from detection.engine import DetectionEngine
-from ingestion.pcap_reader import inspect_pcap, iter_pcap_packets
 from storage.database import DEFAULT_DATABASE_PATH, Database
 from storage.repository import AnalysisRepository, RepositoryError
+from web.services import AnalysisService, AnalysisServiceError
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -117,57 +111,18 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _analyze(args: argparse.Namespace, database: Database) -> int:
-    repository = AnalysisRepository(database)
-    run_id = f"run-{uuid4().hex}"
-    run_created = False
     try:
-        source = inspect_pcap(args.pcap)
-        repository.runs.create_run(
-            run_id=run_id,
-            source_filename=Path(args.pcap).name,
-            source_sha256=source.sha256,
-            file_size=source.file_size,
-        )
-        run_created = True
-
-        captured_packets = iter_pcap_packets(
+        outcome = AnalysisService(database).analyze_path(
             args.pcap,
-            expected_fingerprint=source.fingerprint,
-        )
-        observations = list(parse_capture(captured_packets, run_id))
-        statistics = aggregate_traffic(
-            observations,
-            run_id=run_id,
             top_n=args.top_n,
             bucket_width_us=args.bucket_seconds * 1_000_000,
-            max_active_flows=10_000,
-            max_completed_flows=100_000,
         )
-        detection_result = DetectionEngine(run_id).detect(
-            observations,
-            flow_summaries=statistics.flow_summaries,
-        )
-        alerts = AlertManager(run_id).ingest_events(detection_result.events)
-        repository.save_completed_analysis(run_id, statistics, alerts)
-    except Exception as exc:
-        message = f"{type(exc).__name__}: {exc}"
-        if run_created:
-            try:
-                repository.runs.mark_failed(run_id, message)
-            except Exception as status_exc:
-                print(
-                    f"Failed to record analysis failure status: {status_exc}",
-                    file=sys.stderr,
-                )
-        print(f"Analysis failed: {message}", file=sys.stderr)
+    except AnalysisServiceError as exc:
+        print(f"Analysis failed: {exc}", file=sys.stderr)
         return 1
 
-    record = repository.runs.get_run(run_id)
-    if record is None:
-        print("Analysis run disappeared after persistence", file=sys.stderr)
-        return 1
-    output = record.to_dict()
-    output["alerts"] = len(alerts)
+    output = outcome.run.to_dict()
+    output["alerts"] = len(outcome.alerts)
     _print_json(output)
     return 0
 

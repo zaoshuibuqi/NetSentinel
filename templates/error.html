@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}错误 {{ status_code }}{% endblock %}
+{% block eyebrow %}请求错误{% endblock %}
+{% block page_title %}{{ status_code }} · 请求无法完成{% endblock %}
+{% block topbar_actions %}<a class="button" href="{{ url_for('ui.dashboard') }}">返回态势总览</a>{% endblock %}
+
+{% block content %}
+<section class="empty-state">
+    <div class="empty-kicker">HTTP {{ status_code }}</div>
+    <h2>{{ message }}</h2>
+    <p>本次失败请求没有修改任何分析结果。</p>
+</section>
+{% endblock %}

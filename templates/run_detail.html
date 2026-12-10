@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}任务详情 {{ run.run_id }}{% endblock %}
+{% block eyebrow %}分析任务详情{% endblock %}
+{% block page_title %}{{ run.source_filename }}{% endblock %}
+{% block topbar_actions %}
+<a class="button" href="{{ url_for('ui.flows', run_id=run.run_id) }}">查看网络流</a>
+<a class="button" href="{{ url_for('ui.alerts', run_id=run.run_id) }}">查看安全告警</a>
+{% endblock %}
+
+{% block content %}
+<section class="run-header">
+    <div>
+        <div class="run-id-line"><span class="status status-{{ run.status }}">{{ run.status|run_status_label }}</span><code>{{ run.run_id }}</code></div>
+        <p class="subtle">开始于 {{ run.started_at|format_iso_timestamp }}{% if run.completed_at %} · 完成于 {{ run.completed_at|format_iso_timestamp }}{% endif %}</p>
+        {% if run.error_message %}<div class="error-banner"><strong>分析异常</strong><p>{{ run.error_message|analysis_error_label }}</p></div>{% endif %}
+    </div>
+    <dl class="file-metadata">
+        <div><dt>文件大小</dt><dd>{{ run.file_size|format_bytes }}</dd></div>
+        <div class="hash-cell"><dt>SHA-256</dt><dd title="{{ run.source_sha256 }}">{{ run.source_sha256 }}</dd></div>
+    </dl>
+</section>
+
+{% if statistics %}
+{% set globals = statistics.global_stats %}
+<section class="metric-strip">
+    <article class="metric"><span>数据包</span><strong>{{ globals.total_packets|format_number }}</strong></article>
+    <article class="metric"><span>流量字节</span><strong>{{ globals.total_bytes|format_bytes }}</strong></article>
+    <article class="metric"><span>网络流</span><strong>{{ globals.total_flows|format_number }}</strong></article>
+    <article class="metric"><span>IPv4 主机</span><strong>{{ globals.ipv4_hosts|format_number }}</strong></article>
+    <article class="metric"><span>安全告警</span><strong>{{ alert_count|format_number }}</strong></article>
+    <article class="metric"><span>未归属数据包</span><strong>{{ globals.unassigned_packets|format_number }}</strong></article>
+</section>
+
+<div class="detail-grid">
+    <section class="panel chart-panel">
+        <div class="panel-heading">
+            <div><p class="eyebrow">按捕获事件时间</p><h2>流量变化趋势</h2></div>
+            <div class="chart-switch" data-chart-switch>
+                <button type="button" class="active" data-series="packet_count">数据包数</button>
+                <button type="button" data-series="byte_count">字节数</button>
+            </div>
+        </div>
+        <div class="traffic-chart" data-traffic-chart="{{ statistics.time_trend|tojson|forceescape }}">
+            <svg class="chart-svg" role="img" aria-label="任务流量随时间变化趋势"></svg>
+            <div class="chart-caption"></div>
+        </div>
+    </section>
+
+    <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">数据质量</p><h2>数据包归属与解析状态</h2></div></div>
+        <dl class="stat-list">
+            <div><dt>已归属数据包</dt><dd>{{ globals.assigned_packets|format_number }}</dd></div>
+            <div><dt>未归属数据包</dt><dd>{{ globals.unassigned_packets|format_number }}</dd></div>
+            <div><dt>报文异常</dt><dd>{{ globals.malformed_packets|format_number }}</dd></div>
+            <div><dt>部分解析</dt><dd>{{ globals.partial_packets|format_number }}</dd></div>
+            <div><dt>暂不支持</dt><dd>{{ globals.unsupported_packets|format_number }}</dd></div>
+            <div><dt>使用捕获长度回退</dt><dd>{{ globals.wire_len_fallback_packets|format_number }}</dd></div>
+        </dl>
+    </section>
+
+    <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">L3 / L4 / L7</p><h2>协议分层统计</h2></div></div>
+        <div class="layer-grid">
+            <div><span>L3</span><strong>{{ statistics.l3.ipv4_packets|format_number }}</strong><small>IPv4</small></div>
+            <div><span>L4</span><strong>{{ statistics.l4.tcp_packets|format_number }}</strong><small>TCP</small></div>
+            <div><span>L4</span><strong>{{ statistics.l4.udp_packets|format_number }}</strong><small>UDP</small></div>
+            <div><span>L4</span><strong>{{ statistics.l4.icmp_packets|format_number }}</strong><small>ICMP</small></div>
+            <div><span>L7</span><strong>{{ statistics.l7.dns_packets|format_number }}</strong><small>DNS</small></div>
+        </div>
+    </section>
+
+    <section class="panel">
+        <div class="panel-heading"><div><p class="eyebrow">应用层元数据</p><h2>DNS 活动</h2></div></div>
+        <dl class="stat-list compact-stats">
+            <div><dt>查询</dt><dd>{{ statistics.l7.dns_query_packets|format_number }}</dd></div>
+            <div><dt>响应</dt><dd>{{ statistics.l7.dns_response_packets|format_number }}</dd></div>
+            <div><dt>唯一查询名称</dt><dd>{{ statistics.l7.unique_query_names|length }}</dd></div>
+        </dl>
+        {% if statistics.l7.unique_query_names %}
+        <div class="chip-list">{% for name in statistics.l7.unique_query_names[:12] %}<span class="chip">{{ name }}</span>{% endfor %}</div>
+        {% endif %}
+    </section>
+
+    <section class="panel detail-table-panel">
+        <div class="panel-heading"><div><p class="eyebrow">端点参与流量</p><h2>IP 流量排行</h2></div></div>
+        {% if statistics.top_ips %}
+        <div class="table-wrap"><table class="data-table compact-table">
+            <thead><tr><th>IP 地址</th><th>数据包</th><th>参与流量</th><th>发送</th><th>接收</th></tr></thead>
+            <tbody>{% for item in statistics.top_ips %}<tr><td class="mono">{{ item.ip }}</td><td>{{ item.packet_count|format_number }}</td><td>{{ item.participated_bytes|format_bytes }}</td><td>{{ item.sent_bytes|format_bytes }}</td><td>{{ item.received_bytes|format_bytes }}</td></tr>{% endfor %}</tbody>
+        </table></div>
+        {% else %}<p class="empty-inline">暂无端点统计数据。</p>{% endif %}
+    </section>
+
+    <section class="panel detail-table-panel">
+        <div class="panel-heading"><div><p class="eyebrow">网络流排行</p><h2>网络流排行</h2></div><a class="text-link" href="{{ url_for('ui.flows', run_id=run.run_id) }}">全部网络流</a></div>
+        {% if statistics.top_flows %}
+        <div class="table-wrap"><table class="data-table compact-table">
+            <thead><tr><th>流 ID</th><th>协议</th><th>端点</th><th>数据包</th><th>字节数</th></tr></thead>
+            <tbody>{% for flow in statistics.top_flows %}<tr><td><code title="{{ flow.flow_id }}">#{{ flow.flow_id.split(':')[-1] }}</code></td><td>{{ flow.protocol|protocol_label }}</td><td class="mono">{{ flow.endpoint_a.ip }}:{{ flow.endpoint_a.port if flow.endpoint_a.port is not none else '-' }} ↔ {{ flow.endpoint_b.ip }}:{{ flow.endpoint_b.port if flow.endpoint_b.port is not none else '-' }}</td><td>{{ flow.packet_count|format_number }}</td><td>{{ flow.byte_count|format_bytes }}</td></tr>{% endfor %}</tbody>
+        </table></div>
+        {% else %}<p class="empty-inline">暂无已归属的双向网络流。</p>{% endif %}
+    </section>
+</div>
+{% else %}
+<section class="empty-state"><h2>暂无统计数据</h2><p>该分析任务没有生成流量统计结果。</p></section>
+{% endif %}
+{% endblock %}

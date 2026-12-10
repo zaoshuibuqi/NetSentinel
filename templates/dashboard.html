@@ -1,0 +1,161 @@
+{% extends "base.html" %}
+{% block title %}态势总览{% endblock %}
+{% block eyebrow %}运行态势{% endblock %}
+{% block page_title %}网络活动与告警态势{% endblock %}
+
+{% block content %}
+{% if not has_data %}
+<section class="empty-state empty-state-wide">
+    <div class="empty-kicker">暂无分析数据</div>
+    <h2>从一份已授权的 PCAP 文件开始</h2>
+    <p>NetSentinel 将解析数据包、聚合双向网络流、计算流量统计，并执行 R001–R003 检测规则。</p>
+    <a class="button button-primary" href="{{ url_for('ui.upload') }}">导入经典 PCAP 文件</a>
+    <p class="subtle">系统仅在本机临时保存上传文件，分析结束后会自动删除原始上传文件。</p>
+</section>
+{% else %}
+<section class="metric-strip" aria-label="系统总量">
+    <article class="metric">
+        <span>数据包总数</span>
+        <strong>{{ overview.total_packets|format_number }}</strong>
+    </article>
+    <article class="metric">
+        <span>流量总量</span>
+        <strong>{{ overview.total_bytes|format_bytes }}</strong>
+    </article>
+    <article class="metric">
+        <span>网络流总数</span>
+        <strong>{{ overview.total_flows|format_number }}</strong>
+    </article>
+    <article class="metric">
+        <span>安全告警总数</span>
+        <strong>{{ overview.total_alerts|format_number }}</strong>
+    </article>
+    <article class="metric metric-warning">
+        <span>高危告警</span>
+        <strong>{{ overview.high_alerts|format_number }}</strong>
+    </article>
+    <article class="metric metric-alert">
+        <span>待处理告警</span>
+        <strong>{{ overview.open_alerts|format_number }}</strong>
+    </article>
+</section>
+
+<div class="dashboard-grid">
+    <section class="panel chart-panel dashboard-trend">
+        <div class="panel-heading">
+            <div>
+                <p class="eyebrow">按捕获事件时间</p>
+                <h2>流量变化趋势</h2>
+            </div>
+            <div class="chart-switch" data-chart-switch>
+                <button type="button" class="active" data-series="packet_count">数据包数</button>
+                <button type="button" data-series="byte_count">字节数</button>
+            </div>
+        </div>
+        <div class="traffic-chart" data-traffic-chart="{{ chart_data.trend|tojson|forceescape }}">
+            <svg class="chart-svg" role="img" aria-label="流量随时间变化趋势"></svg>
+            <div class="chart-caption"></div>
+        </div>
+    </section>
+
+    <section class="panel compact-panel">
+        <div class="panel-heading">
+            <div>
+                <p class="eyebrow">告警记录</p>
+                <h2>告警严重程度分布</h2>
+            </div>
+        </div>
+        {% set severity_total = overview.severity_distribution.values()|sum %}
+        {% if severity_total %}
+        <div class="bar-list">
+            {% for severity in ['critical', 'high', 'medium', 'low'] %}
+            {% set count = overview.severity_distribution.get(severity, 0) %}
+            <div class="bar-row">
+                <span class="severity severity-{{ severity }}">{{ severity|severity_label }}</span>
+                <div class="bar-track"><span style="width: {{ (count / severity_total * 100) if severity_total else 0 }}%"></span></div>
+                <strong>{{ count }}</strong>
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <p class="empty-inline">暂无安全告警记录。</p>
+        {% endif %}
+    </section>
+
+    <section class="panel compact-panel">
+        <div class="panel-heading">
+            <div>
+                <p class="eyebrow">L4 传输层分类</p>
+                <h2>协议分布</h2>
+            </div>
+        </div>
+        {% set protocol_total = overview.protocol_distribution.values()|sum %}
+        {% if protocol_total %}
+        <div class="protocol-bars">
+            {% for protocol, count in overview.protocol_distribution.items() %}
+            <div class="protocol-row">
+                <span>{{ protocol|protocol_label }}</span>
+                <div class="bar-track"><span style="width: {{ count / protocol_total * 100 }}%"></span></div>
+                <strong>{{ count|format_number }}</strong>
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <p class="empty-inline">暂无可用的协议统计数据。</p>
+        {% endif %}
+    </section>
+
+    <section class="panel dashboard-runs">
+        <div class="panel-heading">
+            <div>
+                <p class="eyebrow">分析历史</p>
+                <h2>最近分析任务</h2>
+            </div>
+            <a class="text-link" href="{{ url_for('ui.runs') }}">查看全部</a>
+        </div>
+        <div class="table-wrap">
+            <table class="data-table compact-table">
+                <thead><tr><th>任务</th><th>文件</th><th>状态</th><th>数据包</th><th>开始时间</th></tr></thead>
+                <tbody>
+                {% for run in overview.recent_runs %}
+                    <tr>
+                        <td><a class="mono-link" href="{{ url_for('ui.run_detail', run_id=run.run_id) }}">{{ run.run_id }}</a></td>
+                        <td>{{ run.source_filename }}</td>
+                        <td><span class="status status-{{ run.status }}">{{ run.status|run_status_label }}</span></td>
+                        <td>{{ run.total_packets|format_number }}</td>
+                        <td class="muted">{{ run.started_at|format_iso_timestamp }}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="panel dashboard-alerts">
+        <div class="panel-heading">
+            <div>
+                <p class="eyebrow">最新检测结果</p>
+                <h2>最近安全告警</h2>
+            </div>
+            <a class="text-link" href="{{ url_for('ui.alerts') }}">进入告警调查</a>
+        </div>
+        {% if overview.recent_alerts %}
+        <div class="alert-feed">
+            {% for alert in overview.recent_alerts %}
+            <a href="{{ url_for('ui.alert_detail', alert_id=alert.alert_id) }}" class="alert-feed-row">
+                <span class="severity severity-{{ alert.severity }}">{{ alert.severity|severity_label }}</span>
+                <span>
+                    <strong>{{ alert_title(alert) }}</strong>
+                    <small>{{ alert.source_ip or '多个源地址' }} → {{ alert.destination_ip or '多个目的地址' }}</small>
+                </span>
+                <time>{{ alert.last_seen_us|format_timestamp_us }}</time>
+            </a>
+            {% endfor %}
+        </div>
+        {% else %}
+        <p class="empty-inline">尚未生成安全告警。</p>
+        {% endif %}
+    </section>
+</div>
+{% endif %}
+{% endblock %}

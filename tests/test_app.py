@@ -1,8 +1,14 @@
 from web import create_app
 
 
-def test_health_endpoint():
-    app = create_app()
+def test_health_endpoint(tmp_path):
+    app = create_app(
+        {
+            "DATABASE_PATH": str(tmp_path / "health.db"),
+            "UPLOAD_FOLDER": str(tmp_path / "uploads"),
+            "SECRET_KEY": "test-secret",
+        }
+    )
     app.config["TESTING"] = True
 
     client = app.test_client()

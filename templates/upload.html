@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}流量导入{% endblock %}
+{% block eyebrow %}流量文件导入{% endblock %}
+{% block page_title %}分析离线 PCAP 流量{% endblock %}
+{% block topbar_actions %}<a class="button" href="{{ url_for('ui.runs') }}">查看分析任务</a>{% endblock %}
+
+{% block content %}
+{% if error %}
+<div class="error-banner" role="alert">
+    <strong>分析未完成</strong>
+    <p>{{ error }}</p>
+    {% if failed_run_id %}
+    <a class="text-link" href="{{ url_for('ui.run_detail', run_id=failed_run_id) }}">查看失败任务记录</a>
+    {% endif %}
+</div>
+{% endif %}
+
+<div class="upload-layout">
+    <section class="panel upload-panel">
+        <div class="panel-heading">
+            <div>
+                <p class="eyebrow">本地文件分析</p>
+                <h2>选择经典 PCAP 文件</h2>
+            </div>
+        </div>
+        <form method="post" enctype="multipart/form-data" class="analyze-form" data-analyze-form>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <label class="file-drop" for="pcap">
+                <span class="file-drop-code">PCAP</span>
+                <strong>选择抓包文件</strong>
+                <span data-file-name>尚未选择文件</span>
+                <input id="pcap" name="pcap" type="file" accept=".pcap,application/vnd.tcpdump.pcap" required>
+            </label>
+            <div class="form-grid">
+                <label>
+                    <span>排行数量（IP / 网络流）</span>
+                    <input name="top_n" type="number" min="0" max="100" value="10">
+                </label>
+                <label>
+                    <span>趋势时间桶（秒）</span>
+                    <input name="bucket_seconds" type="number" min="1" max="86400" value="60">
+                </label>
+            </div>
+            <button class="button button-primary button-wide" type="submit">开始本地分析</button>
+        </form>
+    </section>
+
+    <aside class="upload-notes">
+        <section class="note-block">
+            <h3>输入限制</h3>
+            <dl>
+                <div><dt>文件格式</dt><dd>经典 PCAP，Ethernet</dd></div>
+                <div><dt>最大文件大小</dt><dd>{{ max_size|format_bytes }}</dd></div>
+                <div><dt>最大记录数量</dt><dd>100,000</dd></div>
+            </dl>
+        </section>
+        <section class="note-block">
+            <h3>分析流程</h3>
+            <ol class="process-list">
+                <li>校验 PCAP 文件身份与结构</li>
+                <li>解析并标准化数据包观测</li>
+                <li>聚合双向网络流与流量统计</li>
+                <li>执行 R001、R002 和 R003 检测规则</li>
+                <li>在同一事务中保存完整分析结果</li>
+            </ol>
+        </section>
+        <section class="note-block note-caution">
+            <h3>仅使用授权数据</h3>
+            <p>请仅使用已获得授权检查的系统和网络流量文件。上传文件会在分析结束后自动删除。</p>
+        </section>
+    </aside>
+</div>
+{% endblock %}
