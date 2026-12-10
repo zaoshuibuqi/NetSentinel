@@ -47,6 +47,34 @@ Open:
 
     http://127.0.0.1:5000/api/health
 
+## Analyze a PCAP from the CLI
+
+The default database is:
+
+    data/netsentinel.db
+
+Analyze a local classic PCAP file:
+
+    python -m cli.commands analyze sample.pcap
+
+List analysis runs:
+
+    python -m cli.commands runs
+
+Show saved traffic statistics:
+
+    python -m cli.commands stats <run_id>
+
+Query flows:
+
+    python -m cli.commands flows <run_id>
+    python -m cli.commands flows <run_id> --ip 192.168.1.10
+    python -m cli.commands flows <run_id> --protocol TCP
+
+Use a different database path by placing `--db` before the command:
+
+    python -m cli.commands --db data/custom.db runs
+
 ## Test
 
     python -m pytest -q
