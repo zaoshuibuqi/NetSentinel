@@ -9,8 +9,10 @@ from pathlib import Path
 import sys
 from uuid import uuid4
 
+from core.alerts import AlertManager
 from core.aggregation import aggregate_traffic
 from core.parser import parse_capture
+from detection.engine import DetectionEngine
 from ingestion.pcap_reader import inspect_pcap, iter_pcap_packets
 from storage.database import DEFAULT_DATABASE_PATH, Database
 from storage.repository import AnalysisRepository, RepositoryError
@@ -60,6 +62,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="Show saved TrafficStatistics for one run",
     )
     stats.add_argument("run_id")
+
+    alerts = subparsers.add_parser(
+        "alerts",
+        help="List alerts for one analysis run",
+    )
+    alerts.add_argument("run_id")
+    alerts.add_argument("--rule", dest="rule_id")
+    alerts.add_argument("--severity")
+    alerts.add_argument("--status")
+    alerts.add_argument("--limit", type=int, default=100)
+    alerts.add_argument("--offset", type=int, default=0)
+
+    alert = subparsers.add_parser("alert", help="Show one alert and its evidence")
+    alert.add_argument("alert_id")
+
+    alert_status = subparsers.add_parser(
+        "alert-status",
+        help="Transition one alert status",
+    )
+    alert_status.add_argument("alert_id")
+    alert_status.add_argument(
+        "status",
+        choices=("open", "acknowledged", "resolved"),
+    )
     return parser
 
 
@@ -77,6 +103,12 @@ def main(argv: list[str] | None = None) -> int:
             return _flows(args, database)
         if args.command == "stats":
             return _stats(args, database)
+        if args.command == "alerts":
+            return _alerts(args, database)
+        if args.command == "alert":
+            return _alert(args, database)
+        if args.command == "alert-status":
+            return _alert_status(args, database)
     except (RepositoryError, OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
@@ -102,7 +134,7 @@ def _analyze(args: argparse.Namespace, database: Database) -> int:
             args.pcap,
             expected_fingerprint=source.fingerprint,
         )
-        observations = parse_capture(captured_packets, run_id)
+        observations = list(parse_capture(captured_packets, run_id))
         statistics = aggregate_traffic(
             observations,
             run_id=run_id,
@@ -111,7 +143,12 @@ def _analyze(args: argparse.Namespace, database: Database) -> int:
             max_active_flows=10_000,
             max_completed_flows=100_000,
         )
-        repository.save_completed_analysis(run_id, statistics)
+        detection_result = DetectionEngine(run_id).detect(
+            observations,
+            flow_summaries=statistics.flow_summaries,
+        )
+        alerts = AlertManager(run_id).ingest_events(detection_result.events)
+        repository.save_completed_analysis(run_id, statistics, alerts)
     except Exception as exc:
         message = f"{type(exc).__name__}: {exc}"
         if run_created:
@@ -129,7 +166,9 @@ def _analyze(args: argparse.Namespace, database: Database) -> int:
     if record is None:
         print("Analysis run disappeared after persistence", file=sys.stderr)
         return 1
-    _print_json(record.to_dict())
+    output = record.to_dict()
+    output["alerts"] = len(alerts)
+    _print_json(output)
     return 0
 
 
@@ -171,6 +210,40 @@ def _stats(args: argparse.Namespace, database: Database) -> int:
         )
         return 1
     _print_json(statistics)
+    return 0
+
+
+def _alerts(args: argparse.Namespace, database: Database) -> int:
+    repository = AnalysisRepository(database)
+    if repository.runs.get_run(args.run_id) is None:
+        print(f"Analysis run not found: {args.run_id}", file=sys.stderr)
+        return 1
+    alerts = repository.alerts.list_alerts(
+        args.run_id,
+        rule_id=args.rule_id,
+        severity=args.severity,
+        status=args.status,
+        limit=args.limit,
+        offset=args.offset,
+    )
+    _print_json([alert.to_dict() for alert in alerts])
+    return 0
+
+
+def _alert(args: argparse.Namespace, database: Database) -> int:
+    repository = AnalysisRepository(database)
+    alert = repository.alerts.get_alert(args.alert_id)
+    if alert is None:
+        print(f"Alert not found: {args.alert_id}", file=sys.stderr)
+        return 1
+    _print_json(alert.to_dict())
+    return 0
+
+
+def _alert_status(args: argparse.Namespace, database: Database) -> int:
+    repository = AnalysisRepository(database)
+    alert = repository.alerts.update_status(args.alert_id, args.status)
+    _print_json(alert.to_dict())
     return 0
 
 

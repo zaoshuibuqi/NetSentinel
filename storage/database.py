@@ -8,12 +8,12 @@ import sqlite3
 from typing import Iterator
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DATABASE_PATH = PROJECT_ROOT / "data" / "netsentinel.db"
 
 
-SCHEMA_SQL = """
+SCHEMA_V1_SQL = """
 CREATE TABLE IF NOT EXISTS analysis_runs (
     run_id TEXT PRIMARY KEY,
     source_filename TEXT NOT NULL,
@@ -74,6 +74,40 @@ CREATE INDEX IF NOT EXISTS idx_flows_first_seen_us
     ON flows(first_seen_us);
 """
 
+SCHEMA_V2_SQL = """
+CREATE TABLE IF NOT EXISTS alerts (
+    alert_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    rule_id TEXT NOT NULL,
+    rule_name TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (
+        status IN ('open', 'acknowledged', 'resolved')
+    ),
+    source_ip TEXT,
+    destination_ip TEXT,
+    protocol TEXT,
+    first_seen_us INTEGER NOT NULL,
+    last_seen_us INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    observed_count INTEGER NOT NULL CHECK (observed_count >= 0),
+    threshold INTEGER NOT NULL CHECK (threshold >= 0),
+    evidence_json TEXT NOT NULL,
+    FOREIGN KEY (run_id) REFERENCES analysis_runs(run_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_alerts_run_id ON alerts(run_id);
+CREATE INDEX IF NOT EXISTS idx_alerts_rule_id ON alerts(rule_id);
+CREATE INDEX IF NOT EXISTS idx_alerts_severity ON alerts(severity);
+CREATE INDEX IF NOT EXISTS idx_alerts_status ON alerts(status);
+CREATE INDEX IF NOT EXISTS idx_alerts_source_ip ON alerts(source_ip);
+CREATE INDEX IF NOT EXISTS idx_alerts_first_seen_us
+    ON alerts(first_seen_us);
+"""
+
 
 class DatabaseError(RuntimeError):
     """Base class for database lifecycle errors."""
@@ -109,7 +143,9 @@ class Database:
                     f"Database schema version {version} is newer than "
                     f"supported version {SCHEMA_VERSION}"
                 )
-            connection.executescript(SCHEMA_SQL)
+            connection.execute("BEGIN IMMEDIATE")
+            _execute_sql_script(connection, SCHEMA_V1_SQL)
+            _execute_sql_script(connection, SCHEMA_V2_SQL)
             connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             connection.commit()
         except Exception:
@@ -132,3 +168,12 @@ class Database:
             raise
         finally:
             connection.close()
+
+
+def _execute_sql_script(
+    connection: sqlite3.Connection,
+    script: str,
+) -> None:
+    for statement in script.split(";"):
+        if statement.strip():
+            connection.execute(statement)

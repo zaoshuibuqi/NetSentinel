@@ -7,12 +7,16 @@ import sqlite3
 
 import pytest
 
+from core.alerts import AlertManager
 from core.aggregation import aggregate_traffic
 from core.models import PacketObservation
-from storage.database import Database, SCHEMA_VERSION
+from detection.engine import DetectionEvent
+from detection.evidence import DetectionEvidence
+from storage.database import Database, SCHEMA_V1_SQL, SCHEMA_VERSION
 from storage.repository import (
     AnalysisRepository,
     DuplicateRunError,
+    RepositoryError,
     RunNotFoundError,
     RunRepository,
 )
@@ -106,6 +110,38 @@ def _create_run(repository: RunRepository, run_id: str = RUN_ID):
     )
 
 
+def _alert_event(
+    *,
+    rule_id: str = "R001",
+    severity: str = "high",
+    source_ip: str | None = None,
+    destination_ip: str = "198.51.100.2",
+) -> DetectionEvent:
+    return DetectionEvent(
+        rule_id=rule_id,
+        rule_name="Synthetic Rule",
+        severity=severity,
+        source_ip=source_ip,
+        destination_ip=destination_ip,
+        protocol="tcp",
+        first_seen_us=100,
+        last_seen_us=200,
+        observed_count=10,
+        threshold=5,
+        description="Synthetic alert",
+        evidence=DetectionEvidence(
+            packet_indices=[1, 2],
+            flow_ids=["flow-1"],
+            source_ips=[source_ip] if source_ip else [],
+            destination_ips=[destination_ip],
+            destination_ports=[80, 443],
+            matched_count=10,
+            saved_packet_count=2,
+            truncated=False,
+        ),
+    )
+
+
 def test_schema_initialization_is_repeatable(tmp_path: Path) -> None:
     database = Database(tmp_path / "schema.db")
     database.initialize()
@@ -125,6 +161,112 @@ def test_schema_initialization_is_repeatable(tmp_path: Path) -> None:
 
     assert version == SCHEMA_VERSION
     assert {"analysis_runs", "flows", "traffic_statistics"} <= tables
+
+
+def test_schema_v1_is_upgraded_without_losing_historical_data(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "v1.db"
+    connection = sqlite3.connect(path)
+    try:
+        connection.executescript(SCHEMA_V1_SQL)
+        connection.execute(
+            """
+            INSERT INTO analysis_runs (
+                run_id, source_filename, source_sha256, file_size,
+                started_at, status
+            ) VALUES ('legacy-run', 'old.pcap', 'old-sha', 10, 'then', 'running')
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO flows (
+                flow_id, run_id, protocol, endpoint_a, endpoint_b,
+                endpoint_a_ip, endpoint_b_ip, packet_count, byte_count,
+                a_to_b_packets, b_to_a_packets, a_to_b_bytes,
+                b_to_a_bytes, first_seen_us, last_seen_us, duration_us,
+                initiator_basis
+            ) VALUES (
+                'legacy-flow', 'legacy-run', 'tcp', '192.0.2.1:1',
+                '198.51.100.2:2', '192.0.2.1', '198.51.100.2',
+                1, 10, 1, 0, 10, 0, 1, 2, 1, 'unknown'
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO traffic_statistics (
+                run_id, statistics_json, created_at
+            ) VALUES ('legacy-run', '{"run_id":"legacy-run"}', 'then')
+            """
+        )
+        connection.execute("PRAGMA user_version = 1")
+        connection.commit()
+    finally:
+        connection.close()
+
+    database = Database(path)
+    database.initialize()
+    connection = database.connect()
+    try:
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        run_count = connection.execute(
+            "SELECT COUNT(*) FROM analysis_runs WHERE run_id = 'legacy-run'"
+        ).fetchone()[0]
+        flow_count = connection.execute(
+            "SELECT COUNT(*) FROM flows WHERE run_id = 'legacy-run'"
+        ).fetchone()[0]
+        statistics_count = connection.execute(
+            "SELECT COUNT(*) FROM traffic_statistics "
+            "WHERE run_id = 'legacy-run'"
+        ).fetchone()[0]
+        alerts_table = connection.execute(
+            "SELECT COUNT(*) FROM sqlite_master "
+            "WHERE type = 'table' AND name = 'alerts'"
+        ).fetchone()[0]
+    finally:
+        connection.close()
+
+    assert version == SCHEMA_VERSION == 2
+    assert run_count == 1
+    assert flow_count == 1
+    assert statistics_count == 1
+    assert alerts_table == 1
+
+
+def test_failed_schema_migration_rolls_back(tmp_path: Path) -> None:
+    path = tmp_path / "broken-migration.db"
+    connection = sqlite3.connect(path)
+    try:
+        connection.executescript(SCHEMA_V1_SQL)
+        connection.execute(
+            """
+            INSERT INTO analysis_runs (
+                run_id, source_filename, source_sha256, file_size,
+                started_at, status
+            ) VALUES ('kept-run', 'kept.pcap', 'sha', 1, 'then', 'running')
+            """
+        )
+        connection.execute("CREATE TABLE alerts (x INTEGER)")
+        connection.execute("PRAGMA user_version = 1")
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(sqlite3.OperationalError):
+        Database(path).initialize()
+
+    connection = sqlite3.connect(path)
+    try:
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        kept = connection.execute(
+            "SELECT COUNT(*) FROM analysis_runs WHERE run_id = 'kept-run'"
+        ).fetchone()[0]
+    finally:
+        connection.close()
+
+    assert version == 1
+    assert kept == 1
 
 
 def test_run_create_query_and_list(tmp_path: Path) -> None:
@@ -179,6 +321,65 @@ def test_atomic_completed_analysis_and_statistics_roundtrip(tmp_path: Path) -> N
     assert run.total_flows == 2
     assert stored_statistics == json.loads(json.dumps(statistics.to_dict()))
     assert len(flows) == 2
+
+
+def test_alerts_are_saved_loaded_filtered_and_updated(tmp_path: Path) -> None:
+    database = _database(tmp_path)
+    repository = AnalysisRepository(database)
+    _create_run(repository.runs)
+    statistics = _statistics()
+    manager = AlertManager(RUN_ID)
+    alerts = manager.ingest_events(
+        [
+            _alert_event(),
+            _alert_event(
+                rule_id="R002",
+                severity="medium",
+                source_ip="192.0.2.1",
+            ),
+        ]
+    )
+
+    repository.save_completed_analysis(RUN_ID, statistics, alerts)
+
+    loaded_alerts = repository.alerts.list_alerts(RUN_ID)
+    high_alerts = repository.alerts.list_alerts(RUN_ID, severity="high")
+    rule_alerts = repository.alerts.list_alerts(RUN_ID, rule_id="R002")
+    source_alerts = repository.alerts.list_alerts(
+        RUN_ID,
+        source_ip="192.0.2.1",
+    )
+    assert len(loaded_alerts) == 2
+    assert len(high_alerts) == 1
+    assert len(rule_alerts) == 1
+    assert len(source_alerts) == 1
+
+    one = repository.alerts.get_alert(loaded_alerts[0].alert_id)
+    assert one is not None
+    assert one.evidence["packet_indices"] == [1, 2]
+
+    acknowledged = repository.alerts.update_status(
+        one.alert_id,
+        "acknowledged",
+    )
+    resolved = repository.alerts.update_status(one.alert_id, "resolved")
+    assert acknowledged.status == "acknowledged"
+    assert resolved.status == "resolved"
+
+    with pytest.raises(RepositoryError):
+        repository.alerts.update_status(one.alert_id, "open")
+
+
+def test_delete_alert(tmp_path: Path) -> None:
+    database = _database(tmp_path)
+    repository = AnalysisRepository(database)
+    _create_run(repository.runs)
+    alert = AlertManager(RUN_ID).ingest_events([_alert_event()])[0]
+    repository.save_completed_analysis(RUN_ID, _statistics(), [alert])
+
+    assert repository.alerts.delete_alert(alert.alert_id) is True
+    assert repository.alerts.get_alert(alert.alert_id) is None
+    assert repository.alerts.delete_alert(alert.alert_id) is False
 
 
 def test_flow_filters_and_pagination(tmp_path: Path) -> None:
@@ -246,11 +447,34 @@ def test_completed_analysis_transaction_rolls_back_on_flow_failure(
     assert repository.statistics.get_statistics(RUN_ID) is None
 
 
+def test_completed_analysis_transaction_rolls_back_on_alert_failure(
+    tmp_path: Path,
+) -> None:
+    database = _database(tmp_path)
+    repository = AnalysisRepository(database)
+    _create_run(repository.runs)
+    alert = AlertManager(RUN_ID).ingest_events([_alert_event()])[0]
+
+    with pytest.raises(sqlite3.IntegrityError):
+        repository.save_completed_analysis(
+            RUN_ID,
+            _statistics(),
+            [alert, alert],
+        )
+
+    run = repository.runs.get_run(RUN_ID)
+    assert run is not None
+    assert run.status == "running"
+    assert repository.alerts.list_alerts(RUN_ID) == []
+    assert repository.statistics.get_statistics(RUN_ID) is None
+
+
 def test_delete_run_cascades_flows_and_statistics(tmp_path: Path) -> None:
     database = _database(tmp_path)
     repository = AnalysisRepository(database)
     _create_run(repository.runs)
-    repository.save_completed_analysis(RUN_ID, _statistics())
+    alert = AlertManager(RUN_ID).ingest_events([_alert_event()])[0]
+    repository.save_completed_analysis(RUN_ID, _statistics(), [alert])
 
     deleted = repository.runs.delete_run(RUN_ID)
 
@@ -258,6 +482,7 @@ def test_delete_run_cascades_flows_and_statistics(tmp_path: Path) -> None:
     assert repository.runs.get_run(RUN_ID) is None
     assert repository.flows.list_by_run(RUN_ID) == []
     assert repository.statistics.get_statistics(RUN_ID) is None
+    assert repository.alerts.get_alert(alert.alert_id) is None
 
 
 def test_foreign_keys_are_enabled(tmp_path: Path) -> None:

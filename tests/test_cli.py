@@ -49,6 +49,21 @@ def _sample_pcap(path: Path) -> None:
     )
 
 
+def _scan_pcap(path: Path) -> None:
+    records = []
+    for index in range(20):
+        packet = bytes(
+            Ether()
+            / IP(
+                src="192.0.2.1",
+                dst=f"203.0.113.{index + 1}",
+            )
+            / TCP(sport=50000, dport=80, flags="S")
+        )
+        records.append((packet, 1_700_000_000, index * 1000))
+    _build_pcap(path, records)
+
+
 def _json_output(capsys: pytest.CaptureFixture[str]):
     output = capsys.readouterr()
     return json.loads(output.out)
@@ -206,3 +221,108 @@ def test_cli_missing_run_queries_return_error(
         == 1
     )
     assert "not found" in capsys.readouterr().err
+
+
+def test_cli_detection_alert_queries_and_status(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    database_path = tmp_path / "alerts.db"
+    pcap_path = tmp_path / "scan.pcap"
+    _scan_pcap(pcap_path)
+
+    assert (
+        main(["--db", str(database_path), "analyze", str(pcap_path)])
+        == 0
+    )
+    analyzed = _json_output(capsys)
+    run_id = analyzed["run_id"]
+    assert analyzed["status"] == "completed"
+    assert analyzed["alerts"] >= 1
+
+    assert (
+        main(
+            [
+                "--db",
+                str(database_path),
+                "alerts",
+                run_id,
+                "--rule",
+                "R003",
+                "--severity",
+                "medium",
+                "--status",
+                "open",
+            ]
+        )
+        == 0
+    )
+    alerts = _json_output(capsys)
+    assert len(alerts) == 1
+    alert_id = alerts[0]["alert_id"]
+    assert alerts[0]["rule_id"] == "R003"
+    assert len(alerts[0]["evidence"]["destination_ips"]) == 20
+
+    assert main(["--db", str(database_path), "alert", alert_id]) == 0
+    detail = _json_output(capsys)
+    assert detail["alert_id"] == alert_id
+    assert detail["evidence"]["packet_indices"]
+
+    assert (
+        main(
+            [
+                "--db",
+                str(database_path),
+                "alert-status",
+                alert_id,
+                "acknowledged",
+            ]
+        )
+        == 0
+    )
+    acknowledged = _json_output(capsys)
+    assert acknowledged["status"] == "acknowledged"
+
+    assert (
+        main(
+            [
+                "--db",
+                str(database_path),
+                "alert-status",
+                alert_id,
+                "resolved",
+            ]
+        )
+        == 0
+    )
+    resolved = _json_output(capsys)
+    assert resolved["status"] == "resolved"
+
+
+def test_cli_alert_status_rejects_illegal_transition(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    database_path = tmp_path / "illegal.db"
+    pcap_path = tmp_path / "scan.pcap"
+    _scan_pcap(pcap_path)
+    assert main(["--db", str(database_path), "analyze", str(pcap_path)]) == 0
+    run_id = _json_output(capsys)["run_id"]
+    assert main(["--db", str(database_path), "alerts", run_id]) == 0
+    alert_id = _json_output(capsys)[0]["alert_id"]
+
+    assert main(["--db", str(database_path), "alert-status", alert_id, "resolved"]) == 0
+    capsys.readouterr()
+    assert (
+        main(
+            [
+                "--db",
+                str(database_path),
+                "alert-status",
+                alert_id,
+                "open",
+            ]
+        )
+        == 1
+    )
+    assert "Illegal alert status transition" in capsys.readouterr().err

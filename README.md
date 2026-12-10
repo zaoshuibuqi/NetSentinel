@@ -71,6 +71,33 @@ Query flows:
     python -m cli.commands flows <run_id> --ip 192.168.1.10
     python -m cli.commands flows <run_id> --protocol TCP
 
+Query alerts and evidence:
+
+    python -m cli.commands alerts <run_id>
+    python -m cli.commands alerts <run_id> --rule R001
+    python -m cli.commands alerts <run_id> --severity high
+    python -m cli.commands alerts <run_id> --status open
+    python -m cli.commands alert <alert_id>
+
+Update alert status:
+
+    python -m cli.commands alert-status <alert_id> acknowledged
+    python -m cli.commands alert-status <alert_id> resolved
+
+The analyze command automatically runs:
+
+- R001: TCP SYN flood suspicion
+- R002: TCP/UDP port scan suspicion
+- R003: host scan suspicion
+
+Default rule thresholds are configurable through `detection.rules`:
+
+- R001: 10-second window, 100 SYN packets, 5 unique sources
+- R002: 30-second window, 20 unique destination ports
+- R003: 30-second window, 20 unique destination hosts
+
+These rules report suspicion and observations, not proof of attack success.
+
 Use a different database path by placing `--db` before the command:
 
     python -m cli.commands --db data/custom.db runs

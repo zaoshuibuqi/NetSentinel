@@ -8,6 +8,7 @@ import json
 import sqlite3
 from typing import Iterable, Sequence
 
+from core.alerts import Alert, AlertError
 from core.statistics import EndpointSummary, FlowSummary, TrafficStatistics
 from storage.database import Database
 
@@ -407,6 +408,154 @@ class StatisticsRepository:
         return json.loads(row["statistics_json"])
 
 
+class AlertRepository:
+    """Persist, query, and transition detection alerts."""
+
+    def __init__(self, database: Database) -> None:
+        self.database = database
+
+    def save_alerts(self, run_id: str, alerts: Iterable[Alert]) -> None:
+        with self.database.transaction() as connection:
+            self._save_with_connection(connection, run_id, tuple(alerts))
+
+    def _save_with_connection(
+        self,
+        connection: sqlite3.Connection,
+        run_id: str,
+        alerts: Sequence[Alert],
+    ) -> None:
+        connection.execute("DELETE FROM alerts WHERE run_id = ?", (run_id,))
+        rows = []
+        for alert in alerts:
+            if alert.run_id != run_id:
+                raise RepositoryError(
+                    f"Alert {alert.alert_id} belongs to a different run"
+                )
+            rows.append(
+                (
+                    alert.alert_id,
+                    alert.run_id,
+                    alert.rule_id,
+                    alert.rule_name,
+                    alert.severity,
+                    alert.status,
+                    alert.source_ip,
+                    alert.destination_ip,
+                    alert.protocol,
+                    alert.first_seen_us,
+                    alert.last_seen_us,
+                    alert.created_at,
+                    alert.updated_at,
+                    alert.title,
+                    alert.description,
+                    alert.observed_count,
+                    alert.threshold,
+                    json.dumps(
+                        alert.evidence,
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ),
+                )
+            )
+        if rows:
+            connection.executemany(
+                """
+                INSERT INTO alerts (
+                    alert_id, run_id, rule_id, rule_name, severity, status,
+                    source_ip, destination_ip, protocol, first_seen_us,
+                    last_seen_us, created_at, updated_at, title, description,
+                    observed_count, threshold, evidence_json
+                ) VALUES (
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                )
+                """,
+                rows,
+            )
+
+    def get_alert(self, alert_id: str) -> Alert | None:
+        connection = self.database.connect()
+        try:
+            row = connection.execute(
+                "SELECT * FROM alerts WHERE alert_id = ?",
+                (alert_id,),
+            ).fetchone()
+        finally:
+            connection.close()
+        return _alert_from_row(row) if row is not None else None
+
+    def list_alerts(
+        self,
+        run_id: str,
+        *,
+        rule_id: str | None = None,
+        severity: str | None = None,
+        status: str | None = None,
+        source_ip: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[Alert]:
+        _validate_page(limit, offset)
+        clauses = ["run_id = ?"]
+        parameters: list[object] = [run_id]
+        for value, column in (
+            (rule_id, "rule_id"),
+            (severity, "severity"),
+            (status, "status"),
+            (source_ip, "source_ip"),
+        ):
+            if value is not None:
+                clauses.append(f"{column} = ?")
+                parameters.append(value)
+        parameters.extend((limit, offset))
+        query = f"""
+            SELECT * FROM alerts
+            WHERE {' AND '.join(clauses)}
+            ORDER BY first_seen_us ASC, alert_id ASC
+            LIMIT ? OFFSET ?
+        """
+        connection = self.database.connect()
+        try:
+            rows = connection.execute(query, parameters).fetchall()
+        finally:
+            connection.close()
+        return [_alert_from_row(row) for row in rows]
+
+    def update_status(self, alert_id: str, new_status: str) -> Alert:
+        with self.database.transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM alerts WHERE alert_id = ?",
+                (alert_id,),
+            ).fetchone()
+            if row is None:
+                raise RepositoryError(f"Alert not found: {alert_id}")
+            alert = _alert_from_row(row)
+            try:
+                alert.update_status(new_status)
+            except AlertError as exc:
+                raise RepositoryError(str(exc)) from exc
+            connection.execute(
+                """
+                UPDATE alerts
+                SET status = ?, updated_at = ?
+                WHERE alert_id = ?
+                """,
+                (alert.status, alert.updated_at, alert_id),
+            )
+        loaded = self.get_alert(alert_id)
+        if loaded is None:
+            raise RepositoryError(f"Alert not found after update: {alert_id}")
+        return loaded
+
+    def delete_alert(self, alert_id: str) -> bool:
+        with self.database.transaction() as connection:
+            cursor = connection.execute(
+                "DELETE FROM alerts WHERE alert_id = ?",
+                (alert_id,),
+            )
+        return cursor.rowcount == 1
+
+
 class AnalysisRepository:
     """Atomic persistence facade for one completed analysis."""
 
@@ -415,14 +564,17 @@ class AnalysisRepository:
         self.runs = RunRepository(database)
         self.flows = FlowRepository(database)
         self.statistics = StatisticsRepository(database)
+        self.alerts = AlertRepository(database)
 
     def save_completed_analysis(
         self,
         run_id: str,
         statistics: TrafficStatistics,
+        alerts: Iterable[Alert] = (),
     ) -> None:
         if statistics.run_id != run_id:
             raise RepositoryError("Statistics run_id does not match run_id")
+        alert_records = tuple(alerts)
         with self.database.transaction() as connection:
             self.runs._complete_with_connection(
                 connection,
@@ -435,6 +587,11 @@ class AnalysisRepository:
                 statistics.flow_summaries,
             )
             self.statistics._save_with_connection(connection, statistics)
+            self.alerts._save_with_connection(
+                connection,
+                run_id,
+                alert_records,
+            )
 
 
 def utc_now_iso() -> str:
@@ -476,6 +633,29 @@ def _flow_from_row(row: sqlite3.Row) -> StoredFlow:
         initiator_endpoint=row["initiator_endpoint"],
         initiator_basis=row["initiator_basis"],
         end_reason=row["end_reason"],
+    )
+
+
+def _alert_from_row(row: sqlite3.Row) -> Alert:
+    return Alert(
+        alert_id=row["alert_id"],
+        run_id=row["run_id"],
+        rule_id=row["rule_id"],
+        rule_name=row["rule_name"],
+        severity=row["severity"],
+        status=row["status"],
+        source_ip=row["source_ip"],
+        destination_ip=row["destination_ip"],
+        protocol=row["protocol"],
+        first_seen_us=row["first_seen_us"],
+        last_seen_us=row["last_seen_us"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        title=row["title"],
+        description=row["description"],
+        observed_count=row["observed_count"],
+        threshold=row["threshold"],
+        evidence=json.loads(row["evidence_json"]),
     )
 
 
