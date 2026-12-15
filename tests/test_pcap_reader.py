@@ -285,6 +285,20 @@ def test_empty_file_is_rejected(tmp_path: Path) -> None:
         inspect_pcap(pcap_path)
 
 
+def test_header_only_empty_capture_is_valid(tmp_path: Path) -> None:
+    content = _build_pcap([])
+    pcap_path = tmp_path / "header-only.pcap"
+    pcap_path.write_bytes(content)
+
+    source = inspect_pcap(pcap_path)
+    packets = list(iter_pcap_packets(pcap_path))
+
+    assert source.packet_count == 0
+    assert source.file_size == len(content)
+    assert source.sha256 == hashlib.sha256(content).hexdigest()
+    assert packets == []
+
+
 def test_unsupported_format_is_rejected(tmp_path: Path) -> None:
     pcap_path = tmp_path / "capture.pcapng"
     pcap_path.write_bytes(b"\x0a\x0d\x0d\x0a" + b"\x00" * 32)

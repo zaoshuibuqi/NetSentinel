@@ -44,6 +44,18 @@ def _build_scan_pcap(path: Path) -> bytes:
     return bytes(content)
 
 
+def _empty_capture_bytes() -> bytes:
+    return b"\xd4\xc3\xb2\xa1" + struct.pack(
+        "<HHiIII",
+        2,
+        4,
+        0,
+        0,
+        65535,
+        1,
+    )
+
+
 @pytest.fixture
 def web_app(tmp_path):
     app = create_app(
@@ -165,6 +177,34 @@ def test_upload_rejects_corrupt_pcap(client, tmp_path: Path) -> None:
         client.application.extensions["netsentinel_database"]
     )
     assert all(run.status != "completed" for run in repository.runs.list_runs())
+
+
+def test_upload_header_only_empty_capture_completes(
+    client,
+    web_app,
+) -> None:
+    token = _csrf_token(client)
+    response = client.post(
+        "/upload",
+        data={
+            "csrf_token": token,
+            "pcap": (io.BytesIO(_empty_capture_bytes()), "empty-capture.pcap"),
+            "top_n": "10",
+            "bucket_seconds": "60",
+        },
+        content_type="multipart/form-data",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+    run = _single_run(web_app)
+    assert run.status == "completed"
+    assert run.total_packets == 0
+    assert run.total_flows == 0
+
+    detail = client.get(f"/runs/{run.run_id}")
+    assert detail.status_code == 200
+    assert "已完成".encode() in detail.data
 
 
 def test_csrf_is_required(client, tmp_path: Path) -> None:

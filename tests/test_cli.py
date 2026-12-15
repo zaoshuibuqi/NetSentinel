@@ -204,6 +204,26 @@ def test_cli_invalid_pcap_does_not_create_completed_run(
     assert all(run.status != "completed" for run in repository.runs.list_runs())
 
 
+def test_cli_header_only_empty_capture_completes(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    database_path = tmp_path / "header-only.db"
+    pcap_path = tmp_path / "header-only.pcap"
+    _build_pcap(pcap_path, [])
+
+    assert (
+        main(["--db", str(database_path), "analyze", str(pcap_path)])
+        == 0
+    )
+    result = _json_output(capsys)
+
+    assert result["status"] == "completed"
+    assert result["total_packets"] == 0
+    assert result["total_flows"] == 0
+    assert result["alerts"] == 0
+
+
 def test_cli_missing_run_queries_return_error(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],

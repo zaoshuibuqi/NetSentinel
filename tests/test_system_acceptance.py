@@ -8,6 +8,7 @@ from storage.database import Database, SCHEMA_VERSION
 from storage.repository import AnalysisRepository
 from tools.pcap_samples import (
     ScenarioSample,
+    build_pcap,
     dns_sample,
     malformed_sample,
     normal_tcp_udp_sample,
@@ -84,6 +85,27 @@ def test_empty_pcap_is_rejected_without_completed_run(tmp_path: Path) -> None:
         )
 
     assert AnalysisRepository(database).runs.list_runs() == []
+
+
+def test_header_only_empty_capture_completes_with_zero_results(
+    tmp_path: Path,
+) -> None:
+    pcap_path = tmp_path / "header-only.pcap"
+    pcap_path.write_bytes(build_pcap([]))
+    database = Database(tmp_path / "header-only.db")
+
+    outcome = AnalysisService(database).analyze_path(
+        pcap_path,
+        run_id="header-only-run",
+    )
+
+    assert outcome.run.status == "completed"
+    assert outcome.statistics.global_stats.total_packets == 0
+    assert outcome.statistics.global_stats.total_flows == 0
+    assert outcome.alerts == ()
+    assert AnalysisRepository(database).flows.list_by_run(
+        "header-only-run"
+    ) == []
 
 
 def test_invalid_pcap_is_rejected_without_completed_run(tmp_path: Path) -> None:

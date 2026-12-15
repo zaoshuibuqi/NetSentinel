@@ -44,8 +44,14 @@ def create_app(test_config: dict[str, object] | None = None) -> Flask:
             os.environ.get("NETSENTINEL_SECRET_KEY")
             or secrets.token_hex(32)
         ),
-        DATABASE_PATH=str(DEFAULT_DATABASE_PATH),
-        UPLOAD_FOLDER=str(DEFAULT_UPLOAD_FOLDER),
+        DATABASE_PATH=os.environ.get(
+            "NETSENTINEL_DATABASE_PATH",
+            str(DEFAULT_DATABASE_PATH),
+        ),
+        UPLOAD_FOLDER=os.environ.get(
+            "NETSENTINEL_UPLOAD_FOLDER",
+            str(DEFAULT_UPLOAD_FOLDER),
+        ),
         MAX_CONTENT_LENGTH=MAX_FILE_SIZE_BYTES + 1024 * 1024,
         MAX_PCAP_BYTES=MAX_FILE_SIZE_BYTES,
         PER_PAGE=20,
