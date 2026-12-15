@@ -27,3 +27,29 @@ samples/*.pcapng
 # OS
 .DS_Store
 Thumbs.db
+
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Ignore packet captures by default
+*.pcap
+*.pcapng
+
+# Allow synthetic demonstration samples
+!samples/demo/
+!samples/demo/*.pcap
+!samples/demo/manifest.json
+
+# Private handover document
+docs/NetSentinel_V0.1_开发进度与跨对话交接.md
+
+# Obsolete duplicate report
+docs/performance_benchmark - 副本.md
